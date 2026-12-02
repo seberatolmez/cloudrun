@@ -1,0 +1,9 @@
+# Runs one job script and uploads its results back to S3.
+# shortcut: unsigned path-style PUT only works on Floci; on real AWS this must
+# switch to SigV4 with the instance profile (M7).
+curl -sf '@endpoint@/@bucket@/@script_key@' -o /tmp/script.py
+timeout @timeout@ python3 /tmp/script.py > /tmp/stdout.txt 2> /tmp/stderr.txt
+echo $? > /tmp/exit_code.txt
+curl -sf -X PUT --data-binary @/tmp/stdout.txt '@endpoint@/@bucket@/@result_prefix@/stdout'
+curl -sf -X PUT --data-binary @/tmp/stderr.txt '@endpoint@/@bucket@/@result_prefix@/stderr'
+curl -sf -X PUT --data-binary @/tmp/exit_code.txt '@endpoint@/@bucket@/@result_prefix@/exit_code'

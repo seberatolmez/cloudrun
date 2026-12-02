@@ -2,6 +2,7 @@ package dev.cloudrun.port;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 
 /** Port for executing a job script on a provisioned instance. */
 public interface RemoteExecutor {
@@ -10,7 +11,7 @@ public interface RemoteExecutor {
     void awaitReady(String instanceId, Duration timeout);
 
     /** Starts the script and returns the command id without waiting for it to finish. */
-    String start(String instanceId, String scriptKey, int timeoutSeconds);
+    String start(String instanceId, UUID jobId, String scriptKey, int timeoutSeconds);
 
     /** Waits for the command to finish; cancels it and reports TIMED_OUT when the deadline passes first. */
     CommandResult await(String instanceId, String commandId, Instant deadline);

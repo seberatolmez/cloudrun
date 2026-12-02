@@ -15,10 +15,14 @@ import software.amazon.awssdk.services.ssm.model.InvocationDoesNotExistException
 import software.amazon.awssdk.services.ssm.model.SendCommandRequest;
 import software.amazon.awssdk.services.ssm.model.SsmException;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 @ConditionalOnProperty(prefix = "cloudrun.worker", name = "compute", havingValue = "aws")
@@ -26,9 +30,11 @@ public class SsmRemoteExecutor implements RemoteExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(SsmRemoteExecutor.class);
     private static final String DOCUMENT = "AWS-RunShellScript";
-    // In-instance timeout outlives the orchestrator deadline so the deadline path reports TIMED_OUT
+    // The bootstrap itself runs `timeout` with this grace so the instance-side kill
+    // fires only if the orchestrator deadline somehow misses it.
     private static final int INSTANCE_TIMEOUT_GRACE_SECONDS = 10;
     private static final int COMMAND_TIMEOUT_MARGIN_SECONDS = 30;
+    private static final String TEMPLATE = readTemplate();
 
     private final SsmClient ssm;
     private final String bucket;
@@ -60,11 +66,32 @@ public class SsmRemoteExecutor implements RemoteExecutor {
     }
 
     @Override
-    public String start(String instanceId, String scriptKey, int timeoutSeconds) {
+    public String start(String instanceId, UUID jobId, String scriptKey, int timeoutSeconds) {
+        // The bootstrap redirects script output to S3 files, so the SSM invocation's own
+        // stdout is empty; the exit_code file decides the outcome (see JobExecutor).
         int instanceTimeout = timeoutSeconds + INSTANCE_TIMEOUT_GRACE_SECONDS;
-        String command = "curl -sf '%s/%s/%s' -o /tmp/script.py && timeout %d python3 /tmp/script.py"
-                .formatted(instanceS3Endpoint, bucket, scriptKey, instanceTimeout);
+        String command = render(instanceS3Endpoint, bucket, scriptKey, "jobs/" + jobId, instanceTimeout);
         return send(instanceId, command, instanceTimeout + COMMAND_TIMEOUT_MARGIN_SECONDS);
+    }
+
+    static String render(String endpoint, String bucket, String scriptKey, String resultPrefix, int instanceTimeout) {
+        return TEMPLATE
+                .replace("@endpoint@", endpoint)
+                .replace("@bucket@", bucket)
+                .replace("@script_key@", scriptKey)
+                .replace("@result_prefix@", resultPrefix)
+                .replace("@timeout@", String.valueOf(instanceTimeout));
+    }
+
+    private static String readTemplate() {
+        try (var in = SsmRemoteExecutor.class.getResourceAsStream("/bootstrap.sh.tmpl")) {
+            if (in == null) {
+                throw new IllegalStateException("bootstrap.sh.tmpl missing from classpath");
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read bootstrap.sh.tmpl", e);
+        }
     }
 
     @Override

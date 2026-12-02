@@ -1,7 +1,9 @@
 package dev.cloudrun.api;
 
+import dev.cloudrun.config.CloudrunProperties;
 import dev.cloudrun.job.Job;
 import dev.cloudrun.job.JobService;
+import dev.cloudrun.port.ArtifactStore;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,9 +20,13 @@ import java.util.UUID;
 public class JobController {
 
     private final JobService service;
+    private final ArtifactStore artifacts;
+    private final int maxInlineBytes;
 
-    public JobController(JobService service) {
+    public JobController(JobService service, ArtifactStore artifacts, CloudrunProperties props) {
         this.service = service;
+        this.artifacts = artifacts;
+        this.maxInlineBytes = props.limits().maxInlineOutputBytes();
     }
 
     @PostMapping
@@ -40,6 +46,6 @@ public class JobController {
     @GetMapping("/{id}/result")
     public JobResultView result(@PathVariable UUID id) {
         Job job = service.result(id);
-        return JobResultView.from(job);
+        return JobResultView.from(job, artifacts, maxInlineBytes);
     }
 }
