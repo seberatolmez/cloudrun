@@ -12,7 +12,9 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -51,35 +53,51 @@ class SsmRemoteExecutorTest {
     }
 
     @Test
-    void successfulScriptReturnsStdoutAndExitCodeZero() {
-        CommandResult result = run("print('hello from the instance')", 60, 60);
+    void successfulScriptUploadsItsArtifactsToS3() {
+        UUID jobId = UUID.randomUUID();
+        CommandResult result = run(jobId, "print('hello from the instance')", 60, 60);
 
+        // The bootstrap redirects output to files, so the invocation stdout itself stays empty
         assertThat(result.status()).isEqualTo(Status.SUCCESS);
-        assertThat(result.exitCode()).isZero();
-        assertThat(result.stdout()).contains("hello from the instance");
+        assertThat(artifact(jobId, "exit_code").trim()).isEqualTo("0");
+        assertThat(artifact(jobId, "stdout")).contains("hello from the instance");
     }
 
     @Test
-    void failingScriptReturnsItsExitCodeAndStderr() {
-        CommandResult result = run("import sys\nprint('boom', file=sys.stderr)\nsys.exit(3)", 60, 60);
+    void failingScriptUploadsItsExitCodeAndStderr() {
+        UUID jobId = UUID.randomUUID();
+        CommandResult result = run(jobId, "import sys\nprint('boom', file=sys.stderr)\nsys.exit(3)", 60, 60);
 
-        assertThat(result.status()).isEqualTo(Status.FAILED);
-        assertThat(result.exitCode()).isEqualTo(3);
-        assertThat(result.stderr()).contains("boom");
+        // The bootstrap shell command exits cleanly; only the exit_code file knows the script failed
+        assertThat(result.status()).isEqualTo(Status.SUCCESS);
+        assertThat(artifact(jobId, "exit_code").trim()).isEqualTo("3");
+        assertThat(artifact(jobId, "stderr")).contains("boom");
     }
 
     @Test
     void deadlineCancelsLongRunningScriptAndReportsTimedOut() {
-        CommandResult result = run("import time\ntime.sleep(120)", 120, 3);
+        UUID jobId = UUID.randomUUID();
+        CommandResult result = run(jobId, "import time\ntime.sleep(120)", 120, 3);
 
         assertThat(result.status()).isEqualTo(Status.TIMED_OUT);
     }
 
-    private CommandResult run(String script, int scriptTimeoutSeconds, int deadlineSeconds) {
-        String key = "jobs/" + UUID.randomUUID() + "/script.py";
+    private CommandResult run(UUID jobId, String script, int scriptTimeoutSeconds, int deadlineSeconds) {
+        String key = "jobs/" + jobId + "/script.py";
         s3.putObject(b -> b.bucket(props.aws().bucket()).key(key), RequestBody.fromString(script));
-        String commandId = executor.start(instanceId, key, scriptTimeoutSeconds);
+        String commandId = executor.start(instanceId, jobId, key, scriptTimeoutSeconds);
         return executor.await(instanceId, commandId, Instant.now().plusSeconds(deadlineSeconds));
+    }
+
+    private String artifact(UUID jobId, String name) {
+        try {
+            var object = s3.getObject(b -> b.bucket(props.aws().bucket()).key("jobs/" + jobId + "/" + name));
+            return new String(object.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (NoSuchKeyException e) {
+            return null;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void ensureBucket() {

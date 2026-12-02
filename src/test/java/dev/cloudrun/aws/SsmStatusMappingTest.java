@@ -48,4 +48,14 @@ class SsmStatusMappingTest {
         assertThatThrownBy(() -> SsmRemoteExecutor.toResult(CommandInvocationStatus.UNKNOWN_TO_SDK_VERSION, 0, "", ""))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    void bootstrapTemplateRendersJobKeysAndTimeout() {
+        String script = SsmRemoteExecutor.render("http://e:4566", "bucket", "jobs/abc/script.py", "jobs/abc", 70);
+
+        assertThat(script).contains("curl -sf 'http://e:4566/bucket/jobs/abc/script.py' -o /tmp/script.py");
+        assertThat(script).contains("timeout 70 python3 /tmp/script.py");
+        assertThat(script).contains("'http://e:4566/bucket/jobs/abc/stdout'");
+        assertThat(script).contains("'http://e:4566/bucket/jobs/abc/exit_code'");
+    }
 }

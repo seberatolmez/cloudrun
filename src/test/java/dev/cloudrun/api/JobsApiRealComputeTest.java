@@ -67,6 +67,23 @@ class JobsApiRealComputeTest {
         var job = awaitJob(id, j -> "SUCCEEDED".equals(j.get("status")), 240);
 
         assertThat(job.get("exitCode")).isEqualTo(0);
+        var result = http.getForEntity("/jobs/" + id + "/result", JobResultView.class).getBody();
+        assertThat(result.stdout()).contains("hello from a real instance");
+        assertThat(result.truncated()).isFalse();
+        awaitJob(id, j -> "TERMINATED".equals(j.get("instanceState")), 90);
+    }
+
+    @Test
+    void oversizedOutputIsTruncatedWithTheFullCopyInS3() {
+        UUID id = submit("print('x' * 300_000)", 60);
+
+        awaitJob(id, j -> "SUCCEEDED".equals(j.get("status")), 240);
+
+        var result = http.getForEntity("/jobs/" + id + "/result", JobResultView.class).getBody();
+        // Inline response is clipped at max-inline-output-bytes; SSM stdout alone caps far below this,
+        // so serving the full clipped length proves the artifacts came from S3.
+        assertThat(result.stdout().length()).isEqualTo(262_144);
+        assertThat(result.truncated()).isTrue();
         awaitJob(id, j -> "TERMINATED".equals(j.get("instanceState")), 90);
     }
 
